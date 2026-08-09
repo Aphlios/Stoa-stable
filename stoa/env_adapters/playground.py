@@ -8,7 +8,7 @@ from mujoco.mjx import Model as MjxModel
 from mujoco_playground import MjxEnv
 from mujoco_playground import State as MjxState
 
-from stoa.env_adapters.base import AdapterState, adapter_state_replace
+from stoa.env_adapters.base import AdapterStateWithKey, adapter_state_replace
 from stoa.env_types import Action, EnvParams, StepType, TimeStep
 from stoa.environment import Environment
 from stoa.spaces import BoundedArraySpace, DictSpace, Space
@@ -16,9 +16,9 @@ from stoa.stoa_struct import dataclass
 
 
 @dataclass(custom_replace_fn=adapter_state_replace)
-class PlaygroundState(AdapterState):
+class PlaygroundState(AdapterStateWithKey):
     """State for the MuJoCo Playground environments
-    so domain randomization is natively supported."""
+    so domain randomization and automatic resets are natively supported."""
 
     model: MjxModel
 
@@ -81,8 +81,10 @@ class MuJoCoPlaygroundToStoa(Environment):
         self, rng_key: PRNGKey, env_params: Optional[EnvParams] = None
     ) -> Tuple[PlaygroundState, TimeStep]:
         """Reset the environment."""
+        reset_key, state_key = jax.random.split(rng_key)
+
         if self._domain_randomizer_fn is not None:
-            dr_key, reset_key = jax.random.split(rng_key)
+            dr_key, reset_key = jax.random.split(reset_key)
 
             # Get base model from the unwrapped environment.
             base_model = self._env.unwrapped.mjx_model
@@ -104,13 +106,17 @@ class MuJoCoPlaygroundToStoa(Environment):
             mjx_state = temp_env.reset(reset_key)
         else:
             # If no domain randomization, use the original environment.
-            mjx_state = self._env.reset(rng_key)
+            mjx_state = self._env.reset(reset_key)
             mjx_model = self._env.unwrapped.mjx_model
 
         # Create the initial timestep
         timestep = self._mjx_to_timestep(mjx_state)
         # Wrap the state in our custom PlaygroundState
-        state = PlaygroundState(base_env_state=mjx_state, model=mjx_model)
+        state = PlaygroundState(
+            base_env_state=mjx_state,
+            rng_key=state_key,
+            model=mjx_model,
+        )
         return state, timestep
 
     def step(
